@@ -1,16 +1,18 @@
 # zebvr_preprocessing
 
 From raw ZebVR recordings to classified swim bouts (`bouts.csv`), in one command.
+Everything runs on the workstation's local disk: the NAS is only read at the start and written at the end.
 
 ```
-ZebVR raw data (data/, video/)
+ZebVR raw data on the NAS (data/, video/)
+  │  stage      copy to the local disk                              rsync
   │  crop       one video + metadata/stimuli/tracking per fish      BehaviorScreen.export
   │  pose       SLEAP inference, one .slp per fish                  sleap-nn
   │  convert    .slp -> pose CSV, missing points interpolated       scripts/slp_to_lp.py
   │  qc         exclude fish with > 40% interpolated frames
   │  megabouts  bout segmentation + classification                  BehaviorScreen.megabouts (Megabouts)
-  ▼  collect    copy results next to the raw data, with run_info.json
-<experiment>/preprocessed/bouts.csv
+  ▼  collect    copy the outputs back to the NAS, with run_info.json
+<experiment on the NAS>/preprocessed/bouts.csv
 ```
 
 Statistics and figures are not here: they live in
@@ -61,7 +63,8 @@ Useful options:
 
 | Option | What it does |
 |---|---|
-| `-s pose` | run one step only (the `check` step always runs first) |
+| `-s pose` | run one step only (`check` and `stage` always run first) |
+| `--no-stage` | do not copy from the NAS first; work only on the local copy |
 | `-s convert-collect` | run a range of steps |
 | `-s pose,convert` | run a list of steps |
 | `--overwrite` | redo outputs that already exist (default: skip them) |
@@ -69,7 +72,8 @@ Useful options:
 | several folders | `python -m zvp '<exp1>' '<exp2>' -c config/local.yaml` processes them one after the other |
 
 An interrupted run can simply be started again: finished per-fish videos, predictions and
-pose CSVs are skipped. SLEAP writes to `<name>.partial.slp` and renames it only when it finishes,
+pose CSVs are skipped. `stage` copies only what is missing locally, including per-fish videos and
+predictions that an earlier run already put on the NAS. SLEAP writes to `<name>.partial.slp` and renames it only when it finishes,
 so a half-written file is never taken for a finished one.
 
 ## Input
@@ -91,14 +95,27 @@ The experiment folder on the NAS, as copied from the setup PC (do not rename any
 The `check` step stops before anything long starts if a file, a model folder or a tool is missing,
 or if BehaviorScreen is at a different commit or has uncommitted changes.
 
+## Where the work happens
+
+`stage` copies `data/` and `video/` (and `results/`, `predictions/` if they exist) from the NAS to
+`<work_root>/<experiment>/` (default `~/zvp_work/<experiment>`) on the workstation. All steps run there.
+`collect` copies the outputs back to the NAS. Plan for about twice the size of the raw videos on the
+local disk; `check` stops if there is not enough space.
+
+The local copy is not deleted automatically. Delete it once you have checked the outputs on the NAS:
+
+```bash
+rm -r ~/zvp_work/<experiment>
+```
+
 ## Output
 
-On the NAS, inside the experiment folder:
+Copied back to the NAS, inside the experiment folder:
 
 | Path | Content |
 |---|---|
-| `results/` | per-fish videos and files (crop step) |
-| `predictions/` | one SLEAP `.slp` per fish (pose step) |
+| `results/` | per-fish videos and files (crop step; `collect.results` in the config) |
+| `predictions/` | one SLEAP `.slp` per fish (pose step; `collect.predictions`) |
 | `preprocessed/bouts.csv` | one row per bout: category, sign, probability, stimulus, trial, QC columns |
 | `preprocessed/qc_report.csv` | per fish: % frames with an interpolated point, longest interpolated stretch, excluded or not |
 | `preprocessed/conversion_report.txt` | per fish: frames with no fish found, interpolated frames, frame count check |
@@ -106,8 +123,7 @@ On the NAS, inside the experiment folder:
 | `preprocessed/run_info.json` | date, commits of this repo and of BehaviorScreen, SLEAP models, package versions, QC limit |
 | `preprocessed/config_used.yaml`, `preprocessed/logs/` | the config and the full output of every step |
 
-The convert, qc and megabouts steps run in a local work folder (`work_root`, default `~/zvp_work/<experiment>`),
-because they use symlinks, which the NAS share does not support. The NAS copy of `results/` is never modified.
+The qc step excludes fish by moving symlinks in `<work_root>/<experiment>/zvp/`: `results/` itself is never modified.
 
 ## Quality control
 

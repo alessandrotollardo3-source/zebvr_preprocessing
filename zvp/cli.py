@@ -38,6 +38,8 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Redo outputs that already exist (default: skip them)")
     ap.add_argument("--dry-run", action="store_true",
                     help="Print the commands without running them")
+    ap.add_argument("--no-stage", action="store_true",
+                    help="Do not copy from the NAS first (work only on the local copy)")
     ap.add_argument("--allow-other-commit", action="store_true",
                     help="Run even if BehaviorScreen is not at the commit in the config")
     return ap
@@ -47,8 +49,12 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config)
     steps = parse_steps(args.steps)
+    # check always runs; stage too (it copies only what is missing locally), unless --no-stage
+    if "stage" not in steps and not args.no_stage:
+        steps = ["stage"] + steps
     if "check" not in steps:
-        steps = ["check"] + steps  # checking is cheap and always worth it
+        steps = ["check"] + steps
+    steps = [s for s in p.STEPS if s in steps]
 
     failed = []
     for exp in args.experiment:

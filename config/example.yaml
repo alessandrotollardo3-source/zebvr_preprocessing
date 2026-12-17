@@ -1,8 +1,9 @@
 # Copy this file to config/local.yaml and edit the paths (local.yaml is not tracked by Git).
 # Values left out take the defaults in zvp/config.py.
 
-# Local folder for the convert, qc and megabouts steps (one subfolder per experiment).
-# It must be on a disk that supports symlinks: the NAS share does not.
+# Local disk where everything runs: the experiment is copied here from the NAS (stage),
+# processed, and the outputs are copied back (collect). One subfolder per experiment.
+# Needs about twice the size of the raw videos.
 work_root: ~/zvp_work
 
 behaviorscreen:
@@ -32,6 +33,8 @@ qc:
 megabouts:
   cpu: true         # run Megabouts on CPU (as in the Dec 2026 analysis)
 
-collect:
-  lightning_pose: true      # also copy the per-fish pose CSVs to <experiment>/preprocessed/
+collect:                    # what is copied back to the NAS at the end
+  results: true             # per-fish videos and files -> <experiment>/results/
+  predictions: true         # SLEAP .slp files -> <experiment>/predictions/
+  lightning_pose: true      # per-fish pose CSVs -> <experiment>/preprocessed/lightning_pose/
   megabout_pickle: false    # megabout.pkl is large; copy it only if you need it

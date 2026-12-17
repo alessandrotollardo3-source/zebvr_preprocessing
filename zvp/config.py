@@ -27,7 +27,8 @@ DEFAULTS = {
     "convert": {"min_score": 0.0},
     "qc": {"max_interpolated_pct": 40.0},
     "megabouts": {"cpu": True},
-    "collect": {"lightning_pose": True, "megabout_pickle": False},
+    "collect": {"lightning_pose": True, "megabout_pickle": False,
+                "predictions": True, "results": True},
 }
 
 

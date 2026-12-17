@@ -12,6 +12,7 @@ Run with a Python that has pandas, pyyaml and sleap_io:
 
 import json
 import re
+import shutil
 import os
 import stat
 import subprocess
@@ -168,6 +169,7 @@ def main() -> None:
         r = zvp(exp, "-c", cfg, "--dry-run")
         assert r.returncode == 0, r.stdout + r.stderr
         assert "sleap-nn" in r.stdout and not (exp / "results").exists()
+        assert not (tmp / "work" / exp.name / "results").exists()
         print("ok  dry run prints commands and writes nothing")
 
         r = zvp(exp, "-c", cfg)
@@ -184,14 +186,23 @@ def main() -> None:
         assert info["behaviorscreen_commit"] and len(info["sleap_models"]) == 2
         assert len(list((out / "lightning_pose").glob("*.csv"))) == 3
         assert not list((exp / "predictions").glob("*.partial.slp"))
-        assert len(list((exp / "results").glob("*.metadata"))) == 4  # NAS copy untouched
-        print("ok  full run: 4 fish, 1 excluded (>40% interpolated), 3 in bouts.csv, outputs collected")
+        local = tmp / "work" / exp.name
+        assert (local / "video").is_dir() and (local / "zvp" / "bouts.csv").exists()
+        assert len(list((exp / "results").glob("*.metadata"))) == 4  # all fish back on the NAS
+        assert len(list((exp / "predictions").glob("*.slp"))) == 4
+        print("ok  full run on the local copy: 4 fish, 1 excluded (>40% interpolated), "
+              "3 in bouts.csv, outputs copied back to the NAS")
 
         r = zvp(exp, "-c", cfg, "-s", "pose")
         assert r.stdout.count("exists, skipped") == 4, r.stdout
         print("ok  rerun skips existing predictions")
 
-        r = zvp(exp, "-c", cfg, "-s", "qc-collect")
+        shutil.rmtree(local)
+        r = zvp(exp, "-c", cfg, "-s", "pose")
+        assert r.returncode == 0 and r.stdout.count("exists, skipped") == 4, r.stdout + r.stderr
+        print("ok  after deleting the local copy, stage brings back the finished work from the NAS")
+
+        r = zvp(exp, "-c", cfg, "-s", "convert-collect")
         assert r.returncode == 0, r.stdout + r.stderr
         assert pd.read_csv(out / "qc_report.csv")["excluded"].sum() == 1
         print("ok  qc rerun gives the same exclusion")
