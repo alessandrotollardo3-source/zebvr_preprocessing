@@ -1,0 +1,21 @@
+# per-computer config
+config/local.yaml
+
+# data and outputs: kept on the NAS, never in Git
+*.mp4
+*.avi
+*.slp
+*.csv
+*.pkl
+*.h5
+*.metadata
+
+# models
+*.ckpt
+
+# Python / system clutter
+__pycache__/
+*.pyc
+.ipynb_checkpoints/
+.DS_Store
+.vscode/
