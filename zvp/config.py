@@ -9,7 +9,6 @@ from pathlib import Path
 import yaml
 
 DEFAULTS = {
-    "work_root": "~/zvp_work",
     "behaviorscreen": {
         "dir": "~/projects/BehaviorScreen",
         "commit": None,
@@ -27,8 +26,7 @@ DEFAULTS = {
     "convert": {"min_score": 0.0},
     "qc": {"max_interpolated_pct": 40.0},
     "megabouts": {"cpu": True},
-    "collect": {"lightning_pose": True, "megabout_pickle": False,
-                "predictions": True, "results": True},
+    "collect": {"megabout_pickle": False},
 }
 
 
@@ -64,7 +62,6 @@ def load_config(path: Path | None) -> dict:
     # YAML reads an all-digit commit such as 0123456 as a number
     if cfg["behaviorscreen"]["commit"] is not None:
         cfg["behaviorscreen"]["commit"] = str(cfg["behaviorscreen"]["commit"])
-    cfg["work_root"] = _expand(cfg["work_root"])
     cfg["behaviorscreen"]["dir"] = _expand(cfg["behaviorscreen"]["dir"])
     cfg["sleap"]["models"] = [_expand(m) for m in cfg["sleap"]["models"]]
 

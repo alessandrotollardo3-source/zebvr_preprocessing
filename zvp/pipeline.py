@@ -1,27 +1,20 @@
 """The preprocessing steps, from a raw ZebVR experiment folder to bouts.csv.
 
-Everything runs on a local copy of the experiment; the NAS is only read at the start
-(stage) and written at the end (collect).
+Everything runs inside the experiment folder on the local disk (e.g. ~/zebvr_raw/<experiment>).
+Raw files, as written by ZebVR, either all in the folder itself or split into data/ and video/:
 
-Experiment folder on the NAS, as copied from the setup PC:
+    <name>.metadata, <name>_arrays/, stim_<name>.json, tracking_<name>.csv,
+    <name>.mp4, <name>.csv (frame timestamps)
 
-    <experiment>/
-        data/   <name>.metadata, <name>_arrays/, stim_<name>.json, tracking_<name>.csv
-        video/  <name>.mp4, <name>.csv (frame timestamps)
+What the steps add to the experiment folder:
 
-Local copy, <work_root>/<experiment>/:
-
-    data/, video/      stage:    copied from the NAS
-    results/           crop:     one video + metadata/stimuli/tracking per fish
-    predictions/       pose:     one SLEAP .slp per fish
-    zvp/               convert, qc, megabouts: pose CSVs, bouts.csv, reports, logs
-    preprocessed/      collect:  bouts.csv, reports, run_info.json
-
-collect then copies preprocessed/ (and, by default, results/ and predictions/) to the NAS.
+    results/        crop:      one video + metadata/stimuli/tracking per fish
+    predictions/    pose:      one SLEAP .slp per fish
+    zvp/            convert, qc, megabouts: pose CSVs, bouts.csv, reports, logs
+    preprocessed/   collect:   bouts.csv, reports, run_info.json
 """
 
 import datetime as dt
-import fnmatch
 import glob
 import json
 import os
@@ -36,7 +29,7 @@ import pandas as pd
 
 REPO_DIR = Path(__file__).resolve().parent.parent
 SLP_TO_LP = REPO_DIR / "scripts" / "slp_to_lp.py"
-STEPS = ["check", "stage", "crop", "pose", "convert", "qc", "megabouts", "collect"]
+STEPS = ["check", "crop", "pose", "convert", "qc", "megabouts", "collect"]
 
 # Per-fish files written by BehaviorScreen.export, as globs inside results/
 FISH_FILE_GLOBS = [
@@ -56,8 +49,7 @@ class Run:
     """Holds the paths of one experiment and runs commands with a log."""
 
     def __init__(self, experiment: Path, cfg: dict, overwrite: bool = False, dry_run: bool = False):
-        self.nas = experiment.resolve()                 # experiment folder on the NAS
-        self.exp = cfg["work_root"] / self.nas.name     # its local copy, where everything runs
+        self.exp = experiment.resolve()
         self.cfg = cfg
         self.overwrite = overwrite
         self.dry_run = dry_run
@@ -67,9 +59,15 @@ class Run:
 
     # ---- folders -------------------------------------------------------
     @property
-    def data(self): return self.exp / "data"
+    def raw_subdirs(self) -> tuple[str, str]:
+        """Where the raw files are: data/ and video/ if they exist, else the folder itself."""
+        if (self.exp / "data").is_dir() and (self.exp / "video").is_dir():
+            return "data", "video"
+        return ".", "."
     @property
-    def video(self): return self.exp / "video"
+    def data(self): return self.exp / self.raw_subdirs[0]
+    @property
+    def video(self): return self.exp / self.raw_subdirs[1]
     @property
     def results(self): return self.exp / "results"
     @property
@@ -161,14 +159,11 @@ def check_behaviorscreen(run: Run, allow_other_commit: bool) -> list[str]:
 def step_check(run: Run, steps: list[str], allow_other_commit: bool = False) -> None:
     """Check inputs and tools before anything long starts."""
     problems = []
-    if not run.nas.is_dir():
-        raise StepError(f"experiment folder not found: {run.nas}")
-    run.log("check", f"NAS:   {run.nas}\nlocal: {run.exp}")
+    if not run.exp.is_dir():
+        raise StepError(f"experiment folder not found: {run.exp}")
 
     if "crop" in steps:
-        # before staging, the raw files are checked on the NAS
-        src = run.nas if "stage" in steps else run.exp
-        data, video = src / "data", src / "video"
+        data, video = run.data, run.video
         metas = sorted(data.glob("*.metadata"))
         if not metas:
             problems.append(f"no .metadata in {data}")
@@ -186,19 +181,6 @@ def step_check(run: Run, steps: list[str], allow_other_commit: bool = False) -> 
         n_videos = len(list(video.glob("*.mp4")))
         if n_videos != len(metas):
             problems.append(f"{len(metas)} .metadata in data/ but {n_videos} .mp4 in video/")
-
-    if "stage" in steps:
-        # the local copy needs the raw videos, plus roughly as much again for the per-fish videos
-        needed = 2 * sum(f.stat().st_size for d in STAGE_FOLDERS
-                         for f in (run.nas / d).rglob("*") if f.is_file())
-        root = run.cfg["work_root"]
-        while not root.exists():
-            root = root.parent
-        free = shutil.disk_usage(root).free
-        run.log("check", f"local disk: {free / 1e9:.0f} GB free, about {needed / 1e9:.0f} GB needed")
-        if free < needed:
-            problems.append(f"not enough space in {run.cfg['work_root']}: "
-                            f"{free / 1e9:.0f} GB free, about {needed / 1e9:.0f} GB needed")
 
     needs_bs = any(s in steps for s in ("crop", "megabouts"))
     if needs_bs:
@@ -225,50 +207,14 @@ def step_check(run: Run, steps: list[str], allow_other_commit: bool = False) -> 
     run.log("check", "check OK")
 
 
-# ---- step: stage -------------------------------------------------------
-
-STAGE_FOLDERS = ["data", "video", "results", "predictions"]
-
-
-def sync(run: Run, step: str, src: Path, dst: Path, exclude: tuple = ()) -> None:
-    """Copy folder src into dst, skipping files that are already identical (size and time)."""
-    if shutil.which("rsync"):
-        cmd = ["rsync", "-a", "--info=stats1,progress2"]
-        cmd += [f"--exclude={e}" for e in exclude]
-        run.run_cmd(step, cmd + [f"{src}/", f"{dst}/"])
-        return
-    run.log(step, f"copy {src} -> {dst}")
-    if run.dry_run:
-        return
-    for f in sorted(src.rglob("*")):
-        rel = f.relative_to(src)
-        if any(fnmatch.fnmatch(part, e) for part in rel.parts for e in exclude) or not f.is_file():
-            continue
-        out = dst / rel
-        st = f.stat()
-        if out.exists() and out.stat().st_size == st.st_size and int(out.stat().st_mtime) == int(st.st_mtime):
-            continue
-        out.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(f, out)
-
-
-def step_stage(run: Run) -> None:
-    """Copy the experiment from the NAS to the local disk.
-
-    data/ and video/ always; results/ and predictions/ too if an earlier run left them
-    on the NAS, so finished crops and predictions are not redone.
-    """
-    for folder in STAGE_FOLDERS:
-        if (run.nas / folder).is_dir():
-            sync(run, "stage", run.nas / folder, run.exp / folder)
-
-
 # ---- step: crop --------------------------------------------------------
 
 def step_crop(run: Run) -> None:
     """Split each recording into one video (and metadata, stimuli, tracking) per fish."""
+    data, video = run.raw_subdirs
     cmd = [sys.executable, "-m", "BehaviorScreen.export", run.exp,
-           "--quality", run.cfg["crop"]["quality"]]
+           "--metadata", data, "--stimuli", data, "--tracking", data, "--temperature", data,
+           "--video", video, "--video-timestamp", video, "--quality", run.cfg["crop"]["quality"]]
     if run.overwrite:
         cmd.append("--overwrite")
     run.run_cmd("crop", cmd, cwd=run.cfg["behaviorscreen"]["dir"],
@@ -451,10 +397,9 @@ def step_megabouts(run: Run) -> None:
 # ---- step: collect -----------------------------------------------------
 
 def step_collect(run: Run, config_path: Path | None) -> None:
-    """Copy the outputs next to the raw data, with a record of how they were made."""
+    """Gather the outputs in preprocessed/, with a record of how they were made."""
     if run.dry_run:
-        run.log("collect", f"would copy outputs to {run.preprocessed}, then to {run.nas}")
-        sync(run, "collect", run.preprocessed, run.nas / "preprocessed")
+        run.log("collect", f"would copy outputs to {run.preprocessed}")
         return
     if not (run.work / "bouts.csv").exists():
         raise StepError("no bouts.csv in the work folder: run the megabouts step first")
@@ -465,19 +410,13 @@ def step_collect(run: Run, config_path: Path | None) -> None:
     for name in files:
         if (run.work / name).exists():
             shutil.copy2(run.work / name, run.preprocessed / name)
-    if run.cfg["collect"]["lightning_pose"]:
-        dst = run.preprocessed / "lightning_pose"
-        if dst.exists():
-            shutil.rmtree(dst)
-        shutil.copytree(run.work_lp, dst)
     if run.log_dir.exists():
         shutil.copytree(run.log_dir, run.preprocessed / "logs", dirs_exist_ok=True)
 
     bs_dir = run.cfg["behaviorscreen"]["dir"]
     info = {
         "collected": dt.datetime.now().isoformat(timespec="seconds"),
-        "experiment": str(run.nas),
-        "local_copy": str(run.exp),
+        "experiment": str(run.exp),
         "zebvr_preprocessing_commit": git_head(REPO_DIR),
         "zebvr_preprocessing_dirty": git_dirty(REPO_DIR) if git_head(REPO_DIR) else None,
         "behaviorscreen_dir": str(bs_dir),
@@ -499,10 +438,4 @@ def step_collect(run: Run, config_path: Path | None) -> None:
         json.dump(info, fp, indent=2)
     if config_path:
         shutil.copy2(config_path, run.preprocessed / "config_used.yaml")
-    # back to the NAS
-    sync(run, "collect", run.preprocessed, run.nas / "preprocessed")
-    for folder, key in (("predictions", "predictions"), ("results", "results")):
-        if run.cfg["collect"][key] and (run.exp / folder).is_dir():
-            sync(run, "collect", run.exp / folder, run.nas / folder, exclude=("*.partial.slp",))
-    run.log("collect", f"outputs in {run.nas / 'preprocessed'}")
-    run.log("collect", f"the local copy {run.exp} can be deleted once you have checked the outputs")
+    run.log("collect", f"outputs in {run.preprocessed}")

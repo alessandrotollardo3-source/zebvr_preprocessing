@@ -45,15 +45,18 @@ import argparse, json, shutil, sys
 from pathlib import Path
 ap = argparse.ArgumentParser(); ap.add_argument("root", type=Path)
 ap.add_argument("--quality"); ap.add_argument("--overwrite", action="store_true")
+for o in ["--metadata", "--stimuli", "--tracking", "--temperature", "--video", "--video-timestamp"]:
+    ap.add_argument(o)
 a = ap.parse_args()
+data, video = a.root / a.metadata, a.root / a.video
 res = a.root / "results"; res.mkdir(exist_ok=True)
-for meta in sorted((a.root / "data").glob("*.metadata")):
+for meta in sorted(data.glob("*.metadata")):
     n = len(json.loads(meta.read_text())["data"]["identity"]["ROIs"])
-    vid = next((a.root / "video").glob(meta.stem[:-5] + "*.mp4"))
+    vid = next(video.glob(meta.stem[:-5] + "*.mp4"))
     for i in range(n):
         for src, dst in [(meta, f"{meta.stem}_fish_{i}.metadata"),
-                         (a.root / "data" / f"stim_{meta.stem}.json", f"stim_{meta.stem}_fish_{i}.json"),
-                         (a.root / "data" / f"tracking_{meta.stem}.csv", f"tracking_{meta.stem}_fish_{i}.csv"),
+                         (data / f"stim_{meta.stem}.json", f"stim_{meta.stem}_fish_{i}.json"),
+                         (data / f"tracking_{meta.stem}.csv", f"tracking_{meta.stem}_fish_{i}.csv"),
                          (vid, f"{vid.stem}_fish_{i}.mp4"),
                          (vid.with_suffix(".csv"), f"{vid.stem}_fish_{i}.csv")]:
             if a.overwrite or not (res / dst).exists():
@@ -116,7 +119,7 @@ def write(path: Path, text: str, executable: bool = False) -> None:
         path.chmod(path.stat().st_mode | stat.S_IEXEC)
 
 
-def make_world(tmp: Path) -> tuple[Path, Path]:
+def make_world(tmp: Path, flat: bool = False) -> tuple[Path, Path]:
     # fake BehaviorScreen clone, committed so the commit check can run
     bs = tmp / "BehaviorScreen"
     write(bs / "BehaviorScreen" / "__init__.py", "")
@@ -135,20 +138,21 @@ def make_world(tmp: Path) -> tuple[Path, Path]:
         m.mkdir(parents=True)
         (m / "best.ckpt").touch()
 
-    # raw experiment as copied from the setup PC; '$' in the path like the NAS share
-    exp = tmp / "share$" / "feeding_state_test"
+    # raw experiment as written by ZebVR: all files in one folder (flat) or in data/ + video/
+    exp = tmp / "zebvr_raw" / ("flat_test" if flat else "feeding_state_test")
+    data = exp if flat else exp / "data"
+    video = exp if flat else exp / "video"
     for stem, fish in RECORDINGS.items():
-        write(exp / "data" / f"{stem}.metadata",
+        write(data / f"{stem}.metadata",
               json.dumps({"__array_dir__": f"{stem}_arrays", "data": {"identity": {"ROIs": [[0, 0, 10, 10]] * len(fish)}}}))
-        (exp / "data" / f"{stem}_arrays").mkdir()
-        write(exp / "data" / f"stim_{stem}.json", "{}\n")
-        write(exp / "data" / f"tracking_{stem}.csv", "index,x\n" + "".join(f"{i},0\n" for i in range(N_FRAMES)))
-        write(exp / "video" / f"{video_stem(stem)}.mp4", "not a real video")
-        write(exp / "video" / f"{video_stem(stem)}.csv", "timestamp\n0\n")
+        (data / f"{stem}_arrays").mkdir()
+        write(data / f"stim_{stem}.json", "{}\n")
+        write(data / f"tracking_{stem}.csv", "index,x\n" + "".join(f"{i},0\n" for i in range(N_FRAMES)))
+        write(video / f"{video_stem(stem)}.mp4", "not a real video")
+        write(video / f"{video_stem(stem)}.csv", "timestamp\n0\n")
 
     cfg = tmp / "config.yaml"
     write(cfg, f"""
-        work_root: {tmp / 'work'}
         behaviorscreen: {{dir: {bs}, commit: {commit}}}
         sleap: {{python: {PY}, nn: {tmp / 'bin' / 'sleap-nn'}, models: [{models[0]}, {models[1]}]}}
         qc: {{max_interpolated_pct: 40}}
@@ -169,7 +173,6 @@ def main() -> None:
         r = zvp(exp, "-c", cfg, "--dry-run")
         assert r.returncode == 0, r.stdout + r.stderr
         assert "sleap-nn" in r.stdout and not (exp / "results").exists()
-        assert not (tmp / "work" / exp.name / "results").exists()
         print("ok  dry run prints commands and writes nothing")
 
         r = zvp(exp, "-c", cfg)
@@ -184,23 +187,15 @@ def main() -> None:
         assert bouts["file"].nunique() == 3 and (bouts["n_frames"] == N_FRAMES).all(), bouts
         info = json.loads((out / "run_info.json").read_text())
         assert info["behaviorscreen_commit"] and len(info["sleap_models"]) == 2
-        assert len(list((out / "lightning_pose").glob("*.csv"))) == 3
+        assert len(list((exp / "zvp" / "lightning_pose").glob("*.csv"))) == 3
         assert not list((exp / "predictions").glob("*.partial.slp"))
-        local = tmp / "work" / exp.name
-        assert (local / "video").is_dir() and (local / "zvp" / "bouts.csv").exists()
-        assert len(list((exp / "results").glob("*.metadata"))) == 4  # all fish back on the NAS
+        assert len(list((exp / "results").glob("*.metadata"))) == 4  # qc does not touch results/
         assert len(list((exp / "predictions").glob("*.slp"))) == 4
-        print("ok  full run on the local copy: 4 fish, 1 excluded (>40% interpolated), "
-              "3 in bouts.csv, outputs copied back to the NAS")
+        print("ok  full run: 4 fish, 1 excluded (>40% interpolated), 3 in bouts.csv")
 
         r = zvp(exp, "-c", cfg, "-s", "pose")
         assert r.stdout.count("exists, skipped") == 4, r.stdout
         print("ok  rerun skips existing predictions")
-
-        shutil.rmtree(local)
-        r = zvp(exp, "-c", cfg, "-s", "pose")
-        assert r.returncode == 0 and r.stdout.count("exists, skipped") == 4, r.stdout + r.stderr
-        print("ok  after deleting the local copy, stage brings back the finished work from the NAS")
 
         r = zvp(exp, "-c", cfg, "-s", "convert-collect")
         assert r.returncode == 0, r.stdout + r.stderr
@@ -217,6 +212,13 @@ def main() -> None:
         r = zvp(exp, "-c", cfg, "-s", "megabouts")
         assert r.returncode == 1 and "commit" in r.stderr, r.stderr
         print("ok  wrong BehaviorScreen commit stops the run")
+
+    with tempfile.TemporaryDirectory() as d:
+        exp, cfg = make_world(Path(d), flat=True)
+        r = zvp(exp, "-c", cfg)
+        assert r.returncode == 0, r.stdout + r.stderr
+        assert pd.read_csv(exp / "preprocessed" / "bouts.csv")["file"].nunique() == 3
+        print("ok  flat raw folder (no data/ and video/) works too")
 
     print("\nall tests passed")
 

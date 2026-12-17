@@ -28,7 +28,7 @@ def build_parser() -> argparse.ArgumentParser:
         description="ZebVR raw data -> per-fish videos -> SLEAP -> Megabouts bouts.csv",
     )
     ap.add_argument("experiment", type=Path, nargs="+",
-                    help="Experiment folder(s), each with data/ and video/")
+                    help="Experiment folder(s) with the raw ZebVR files, e.g. ~/zebvr_raw/<experiment>")
     ap.add_argument("-c", "--config", type=Path, default=None,
                     help="YAML config (start from config/example.yaml)")
     ap.add_argument("-s", "--steps", default="all",
@@ -38,8 +38,6 @@ def build_parser() -> argparse.ArgumentParser:
                     help="Redo outputs that already exist (default: skip them)")
     ap.add_argument("--dry-run", action="store_true",
                     help="Print the commands without running them")
-    ap.add_argument("--no-stage", action="store_true",
-                    help="Do not copy from the NAS first (work only on the local copy)")
     ap.add_argument("--allow-other-commit", action="store_true",
                     help="Run even if BehaviorScreen is not at the commit in the config")
     return ap
@@ -49,17 +47,14 @@ def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     cfg = load_config(args.config)
     steps = parse_steps(args.steps)
-    # check always runs; stage too (it copies only what is missing locally), unless --no-stage
-    if "stage" not in steps and not args.no_stage:
-        steps = ["stage"] + steps
-    if "check" not in steps:
+    if "check" not in steps:  # checking is cheap and always worth it
         steps = ["check"] + steps
     steps = [s for s in p.STEPS if s in steps]
 
     failed = []
     for exp in args.experiment:
         run = p.Run(exp, cfg, overwrite=args.overwrite, dry_run=args.dry_run)
-        print(f"\n######## {run.exp}\n######## work folder: {run.work}\n", flush=True)
+        print(f"\n######## {run.exp}\n", flush=True)
         try:
             for step in steps:
                 t0 = time.time()

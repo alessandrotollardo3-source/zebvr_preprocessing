@@ -1,11 +1,6 @@
 # Copy this file to config/local.yaml and edit the paths (local.yaml is not tracked by Git).
 # Values left out take the defaults in zvp/config.py.
 
-# Local disk where everything runs: the experiment is copied here from the NAS (stage),
-# processed, and the outputs are copied back (collect). One subfolder per experiment.
-# Needs about twice the size of the raw videos.
-work_root: ~/zvp_work
-
 behaviorscreen:
   dir: ~/projects/BehaviorScreen       # clone of the fork, branch alessandro-zebvr-format
   commit: "c5ff5b6"                    # in quotes; the run stops if BehaviorScreen is at another commit
@@ -33,8 +28,5 @@ qc:
 megabouts:
   cpu: true         # run Megabouts on CPU (as in the Dec 2026 analysis)
 
-collect:                    # what is copied back to the NAS at the end
-  results: true             # per-fish videos and files -> <experiment>/results/
-  predictions: true         # SLEAP .slp files -> <experiment>/predictions/
-  lightning_pose: true      # per-fish pose CSVs -> <experiment>/preprocessed/lightning_pose/
-  megabout_pickle: false    # megabout.pkl is large; copy it only if you need it
+collect:
+  megabout_pickle: false    # megabout.pkl is large; copy it to preprocessed/ only if you need it
