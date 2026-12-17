@@ -52,11 +52,14 @@ import argparse, json, shutil, sys
 from pathlib import Path
 ap = argparse.ArgumentParser(); ap.add_argument("root", type=Path)
 ap.add_argument("--quality"); ap.add_argument("--overwrite", action="store_true")
-for o in ["--metadata", "--stimuli", "--tracking", "--temperature", "--video", "--video-timestamp"]:
+for o in ["--metadata", "--stimuli", "--tracking", "--temperature", "--video", "--video-timestamp", "--results"]:
     ap.add_argument(o)
 a = ap.parse_args()
+# like BehaviorScreen: pose CSVs are looked for in the root, and a timestamp CSV there crashes it
+if list(a.root.glob("[0-9]*.csv")):
+    raise SystemExit("KeyError: 'heatmap_tracker' (timestamp CSV in the root read as pose CSV)")
 data, video = a.root / a.metadata, a.root / a.video
-res = a.root / "results"; res.mkdir(exist_ok=True)
+res = a.root / (a.results or "results"); res.mkdir(exist_ok=True)
 for meta in sorted(data.glob("*.metadata")):
     n = len(json.loads(meta.read_text())["data"]["identity"]["ROIs"])
     pre = meta.stem.rsplit("_", 1)[0]
@@ -201,6 +204,7 @@ def main() -> None:
         assert len(list((exp / "zvp" / "lightning_pose").glob("*.csv"))) == 3
         assert not list((exp / "predictions").glob("*.partial.slp"))
         assert len(list((exp / "results").glob("*.metadata"))) == 4  # qc does not touch results/
+        assert not (exp / "zvp" / "raw" / "results").exists()
         assert len(list((exp / "predictions").glob("*.slp"))) == 4
         print("ok  full run: 4 fish, 1 excluded (>40% interpolated), 3 in bouts.csv")
 

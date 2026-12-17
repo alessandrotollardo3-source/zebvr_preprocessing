@@ -244,12 +244,40 @@ def step_check(run: Run, steps: list[str], allow_other_commit: bool = False) -> 
 
 # ---- step: crop --------------------------------------------------------
 
+def raw_view(run: Run) -> Path:
+    """A folder with data/ and video/ made of links to the raw files.
+
+    BehaviorScreen.export also looks for pose CSVs in the experiment folder itself, and there
+    it takes the frame-timestamp CSVs for pose files and crashes. In this view the top folder
+    holds no files, whatever the layout of the raw folder.
+    """
+    view = run.work / "raw"
+    groups = {
+        "data": ["*.metadata", "*_arrays", "stim_*.json", "tracking_*.csv", "temperature_*.csv"],
+        "video": ["*.mp4", "[0-9]*.csv"],
+    }
+    if run.dry_run:
+        return view
+    for sub, patterns in groups.items():
+        dst_dir = view / sub
+        if dst_dir.exists():
+            shutil.rmtree(dst_dir)  # only links inside: the raw files are not touched
+        dst_dir.mkdir(parents=True)
+        src_dir = run.data if sub == "data" else run.video
+        for pattern in patterns:
+            for src in src_dir.glob(pattern):
+                (dst_dir / src.name).symlink_to(src)
+    return view
+
+
 def step_crop(run: Run) -> None:
     """Split each recording into one video (and metadata, stimuli, tracking) per fish."""
-    data, video = run.raw_subdirs
-    cmd = [sys.executable, "-m", "BehaviorScreen.export", run.exp,
-           "--metadata", data, "--stimuli", data, "--tracking", data, "--temperature", data,
-           "--video", video, "--video-timestamp", video, "--quality", run.cfg["crop"]["quality"]]
+    view = raw_view(run)
+    cmd = [sys.executable, "-m", "BehaviorScreen.export", view,
+           "--metadata", "data", "--stimuli", "data", "--tracking", "data", "--temperature", "data",
+           "--video", "video", "--video-timestamp", "video",
+           "--results", run.results,  # absolute: per-fish files go to <experiment>/results
+           "--quality", run.cfg["crop"]["quality"]]
     if run.overwrite:
         cmd.append("--overwrite")
     run.run_cmd("crop", cmd, cwd=run.cfg["behaviorscreen"]["dir"],
