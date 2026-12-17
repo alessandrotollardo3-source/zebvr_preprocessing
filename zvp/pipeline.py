@@ -15,7 +15,6 @@ What the steps add to the experiment folder:
 """
 
 import datetime as dt
-import glob
 import json
 import os
 import re
@@ -43,6 +42,39 @@ FISH_FILE_GLOBS = [
 
 class StepError(RuntimeError):
     pass
+
+
+# ZebVR writes the files of one recording a few seconds apart, so their names differ in the time:
+#   04_08dpf_WTfed1_Thu_17_Dec_2026_10h31min58sec.metadata
+#   stim_04_08dpf_WTfed1_Thu_17_Dec_2026_10h32min06sec.json
+# Files belong together if everything else matches and the times are within TIME_TOLERANCE_S
+# (the same rule and tolerance as BehaviorScreen).
+TIME_TOLERANCE_S = 40
+NAME_RE = re.compile(r"^(?:stim_|tracking_)?(?P<pre>.+)_(?P<h>\d{2})h(?P<m>\d{2})min(?P<s>\d{2})sec"
+                     r"(?:_(?P<fish>fish_\d+))?$")
+
+
+def _key(stem: str):
+    m = NAME_RE.match(stem)
+    if not m:
+        return None
+    return m["pre"], m["fish"], int(m["h"]) * 3600 + int(m["m"]) * 60 + int(m["s"])
+
+
+def closest(stem: str, candidates: list[Path]) -> Path | None:
+    """The candidate from the same recording (and fish) as stem, nearest in time; None if none."""
+    k = _key(stem)
+    if k is None:
+        return None
+    best, best_dt = None, None
+    for c in candidates:
+        ck = _key(c.stem)
+        if ck is None or ck[:2] != k[:2]:
+            continue
+        dt = abs(ck[2] - k[2])
+        if dt <= TIME_TOLERANCE_S and (best_dt is None or dt < best_dt):
+            best, best_dt = c, dt
+    return best
 
 
 class Run:
@@ -167,16 +199,19 @@ def step_check(run: Run, steps: list[str], allow_other_commit: bool = False) -> 
         metas = sorted(data.glob("*.metadata"))
         if not metas:
             problems.append(f"no .metadata in {data}")
+        stims = list(data.glob("stim_*.json"))
+        trackings = list(data.glob("tracking_*.csv"))
+        videos = list(video.glob("*.mp4"))
         for m in metas:
             name = m.stem
-            needed = [data / f"stim_{name}.json", data / f"tracking_{name}.csv"]
-            missing = [p.name for p in needed if not p.exists()]
+            missing = [what for what, files in (("stim_*.json", stims), ("tracking_*.csv", trackings),
+                                                 (".mp4", videos)) if closest(name, files) is None]
             # new ZebVR format keeps arrays in a folder next to the metadata
             meta_text = m.read_text(errors="ignore")[:200000]
             if "__array_dir__" in meta_text and not (data / f"{name}_arrays").is_dir():
                 missing.append(f"{name}_arrays/")
             if missing:
-                problems.append(f"{m.name}: missing in data/: {', '.join(missing)}")
+                problems.append(f"{m.name}: no matching {', '.join(missing)}")
             run.log("check", f"recording {name}")
         n_videos = len(list(video.glob("*.mp4")))
         if n_videos != len(metas):
@@ -313,11 +348,9 @@ def interpolated_pct(lp_csv: Path) -> tuple[float, int]:
 
 
 def metadata_for(lp_stem: str, folder: Path) -> list[Path]:
-    """Metadata of the same fish. Video and metadata names can differ in the seconds."""
-    m = re.match(r"(.*min)\d+sec_(fish_\d+)$", lp_stem)
-    if not m:
-        return []
-    return [Path(p) for p in glob.glob(f"{glob.escape(str(folder))}/{glob.escape(m[1])}*sec_{m[2]}.metadata")]
+    """Metadata of the same fish (names differ in the time, see same_recording)."""
+    match = closest(lp_stem, list(folder.glob("*_fish_*.metadata")))
+    return [match] if match else []
 
 
 def step_qc(run: Run) -> None:
@@ -353,10 +386,9 @@ def step_qc(run: Run) -> None:
             for meta in metas:
                 meta.replace(excl_res / meta.name)
     # fish with a metadata file but no pose CSV would make Megabouts fail
-    lp_keys = {re.sub(r"\d+sec_(fish_\d+)$", r"sec_\1", r["fish"]) for r in rows}
+    lp_stems = [Path(r["fish"]) for r in rows]
     for meta in sorted(run.work_results.glob("*_fish_*.metadata")):
-        key = re.sub(r"\d+sec_(fish_\d+)$", r"sec_\1", meta.stem)
-        if key not in lp_keys:
+        if closest(meta.stem, lp_stems) is None:
             rows.append({"fish": meta.stem, "pct_interpolated_frames": np.nan,
                          "longest_interpolated_stretch_frames": np.nan,
                          "metadata_found": True, "excluded": True})

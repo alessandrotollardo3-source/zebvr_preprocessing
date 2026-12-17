@@ -29,15 +29,22 @@ N_FRAMES = 600
 
 RECORDINGS = {
     # metadata stem: {fish id: fraction of frames with no prediction}
-    "00_08dpf_WTfed_Thu_04_Dec_2026_10h05min12sec": {0: 0.05, 1: 0.60},
-    "01_08dpf_WTunfed_Thu_04_Dec_2026_11h10min40sec": {0: 0.10, 1: 0.20},
+    # the first one crosses a minute: video and stimulus names end up in 10h32min
+    "00_08dpf_WTfed1_Thu_17_Dec_2026_10h31min59sec": {0: 0.05, 1: 0.60},
+    "01_08dpf_WTunfed1_Thu_17_Dec_2026_11h10min40sec": {0: 0.10, 1: 0.20},
 }
 
 
+def shifted(meta_stem: str, seconds: int) -> str:
+    """ZebVR writes video, tracking and stimuli a few seconds after the metadata."""
+    pre, t = meta_stem.rsplit("_", 1)
+    h, rest = t.split("h"); m, rest = rest.split("min"); sec = int(rest[:-3])
+    total = int(h) * 3600 + int(m) * 60 + sec + seconds
+    return f"{pre}_{total // 3600:02d}h{total % 3600 // 60:02d}min{total % 60:02d}sec"
+
+
 def video_stem(meta_stem: str) -> str:
-    # ZebVR names the video a second later than the metadata
-    sec = int(meta_stem[-5:-3]) + 1
-    return f"{meta_stem[:-5]}{sec:02d}sec"
+    return shifted(meta_stem, 1)
 
 
 FAKE_EXPORT = '''
@@ -52,11 +59,14 @@ data, video = a.root / a.metadata, a.root / a.video
 res = a.root / "results"; res.mkdir(exist_ok=True)
 for meta in sorted(data.glob("*.metadata")):
     n = len(json.loads(meta.read_text())["data"]["identity"]["ROIs"])
-    vid = next(video.glob(meta.stem[:-5] + "*.mp4"))
+    pre = meta.stem.rsplit("_", 1)[0]
+    vid = next(video.glob(pre + "_*.mp4"))
+    stim = next(data.glob("stim_" + pre + "_*.json"))
+    trk = next(data.glob("tracking_" + pre + "_*.csv"))
     for i in range(n):
         for src, dst in [(meta, f"{meta.stem}_fish_{i}.metadata"),
-                         (data / f"stim_{meta.stem}.json", f"stim_{meta.stem}_fish_{i}.json"),
-                         (data / f"tracking_{meta.stem}.csv", f"tracking_{meta.stem}_fish_{i}.csv"),
+                         (stim, f"{stim.stem}_fish_{i}.json"),
+                         (trk, f"{trk.stem}_fish_{i}.csv"),
                          (vid, f"{vid.stem}_fish_{i}.mp4"),
                          (vid.with_suffix(".csv"), f"{vid.stem}_fish_{i}.csv")]:
             if a.overwrite or not (res / dst).exists():
@@ -74,12 +84,13 @@ for o in ["--metadata", "--stimuli", "--tracking", "--lightning-pose", "--video"
 ap.add_argument("--cpu", action="store_true")
 a = ap.parse_args()
 rows = []
-lp = {re.sub(r"\\d+sec_(fish_\\d+)$", r"sec_\\1", p.stem): p for p in (a.root / a.lightning_pose).glob("*.csv")}
+key = lambda stem: (stem.split("_")[0], stem.rsplit("_", 1)[1])  # recording number, fish
+lp = {key(p.stem): p for p in (a.root / a.lightning_pose).glob("*.csv")}
 for meta in sorted((a.root / a.metadata).glob("*.metadata")):
-    key = re.sub(r"\\d+sec_(fish_\\d+)$", r"sec_\\1", meta.stem)
-    if key not in lp:
+    k = key(meta.stem)
+    if k not in lp:
         raise SystemExit(f"no pose CSV for {meta.name}")
-    n = len(pd.read_csv(lp[key], header=[0, 1, 2], index_col=0))
+    n = len(pd.read_csv(lp[k], header=[0, 1, 2], index_col=0))
     rows += [{"file": meta.stem, "category": 1, "sign": 1, "proba": 0.9, "n_frames": n}] * 3
 pd.DataFrame(rows).to_csv(a.root / "bouts.csv", index=False)
 print("fake megabouts:", len(rows), "bouts")
@@ -146,14 +157,14 @@ def make_world(tmp: Path, flat: bool = False) -> tuple[Path, Path]:
         write(data / f"{stem}.metadata",
               json.dumps({"__array_dir__": f"{stem}_arrays", "data": {"identity": {"ROIs": [[0, 0, 10, 10]] * len(fish)}}}))
         (data / f"{stem}_arrays").mkdir()
-        write(data / f"stim_{stem}.json", "{}\n")
-        write(data / f"tracking_{stem}.csv", "index,x\n" + "".join(f"{i},0\n" for i in range(N_FRAMES)))
+        write(data / f"stim_{shifted(stem, 8)}.json", "{}\n")
+        write(data / f"tracking_{shifted(stem, 5)}.csv", "index,x\n" + "".join(f"{i},0\n" for i in range(N_FRAMES)))
         write(video / f"{video_stem(stem)}.mp4", "not a real video")
         write(video / f"{video_stem(stem)}.csv", "timestamp\n0\n")
 
     cfg = tmp / "config.yaml"
     write(cfg, f"""
-        behaviorscreen: {{dir: {bs}, commit: {commit}}}
+        behaviorscreen: {{dir: {bs}, commit: "{commit}"}}
         sleap: {{python: {PY}, nn: {tmp / 'bin' / 'sleap-nn'}, models: [{models[0]}, {models[1]}]}}
         qc: {{max_interpolated_pct: 40}}
     """)
@@ -208,7 +219,7 @@ def main() -> None:
         assert pd.read_csv(out / "bouts.csv")["file"].nunique() == 4
         print("ok  raising the limit brings the excluded fish back")
 
-        cfg.write_text(re.sub(r"commit: \w+", "commit: 0000001", cfg.read_text()))
+        cfg.write_text(re.sub(r"commit: \"\w+\"", "commit: \"0000001\"", cfg.read_text()))
         r = zvp(exp, "-c", cfg, "-s", "megabouts")
         assert r.returncode == 1 and "commit" in r.stderr, r.stderr
         print("ok  wrong BehaviorScreen commit stops the run")
