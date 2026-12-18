@@ -164,6 +164,33 @@ def git_dirty(repo: Path) -> bool:
     return bool(out.stdout.strip())
 
 
+NETWORK_FS = {"cifs", "smb3", "smbfs", "nfs", "nfs4", "fuse.sshfs"}
+
+
+def network_mount(path: Path, mounts_text: str | None = None) -> str | None:
+    """The network filesystem type `path` lives on (e.g. 'cifs' for the NAS share), else None.
+
+    The NAS is reachable only while the Kerberos ticket of the login is valid: it expires some
+    hours after logging out, and a long run that reads from the NAS then fails midway
+    ("Required key not available").
+    """
+    if mounts_text is None:
+        try:
+            mounts_text = Path("/proc/mounts").read_text()
+        except OSError:
+            return None
+    best, best_fs = "", None
+    target = str(path)
+    for line in mounts_text.splitlines():
+        parts = line.split()
+        if len(parts) < 3:
+            continue
+        mnt = parts[1].replace("\\040", " ").replace("\\044", "$")
+        if (target == mnt or target.startswith(mnt.rstrip("/") + "/")) and len(mnt) > len(best):
+            best, best_fs = mnt, parts[2]
+    return best_fs if best_fs in NETWORK_FS else None
+
+
 def check_behaviorscreen(run: Run, allow_other_commit: bool) -> list[str]:
     problems = []
     bs = run.cfg["behaviorscreen"]
@@ -193,6 +220,9 @@ def step_check(run: Run, steps: list[str], allow_other_commit: bool = False) -> 
     problems = []
     if not run.exp.is_dir():
         raise StepError(f"experiment folder not found: {run.exp}")
+    if network_mount(run.exp):
+        problems.append(f"the experiment folder is on a network share ({network_mount(run.exp)}): "
+                        f"access expires some hours after logging out. Work on a local copy")
 
     if "crop" in steps:
         data, video = run.data, run.video
@@ -232,6 +262,10 @@ def step_check(run: Run, steps: list[str], allow_other_commit: bool = False) -> 
                 problems.append(f"SLEAP model folder not found: {m}")
             elif not list(m.glob("*.ckpt")):
                 problems.append(f"no .ckpt in SLEAP model folder {m}")
+            elif network_mount(m):
+                problems.append(f"SLEAP model folder is on a network share ({network_mount(m)}): {m}. "
+                                f"Access expires some hours after logging out and inference would "
+                                f"stop midway: copy the model to the local disk (e.g. ~/sleap_models)")
     if "convert" in steps:
         sp = run.cfg["sleap"]["python"]
         if not sp or not Path(sp).exists():

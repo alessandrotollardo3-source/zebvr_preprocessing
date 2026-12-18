@@ -24,6 +24,7 @@ from pathlib import Path
 import pandas as pd
 
 REPO = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(REPO))
 PY = sys.executable
 N_FRAMES = 600
 
@@ -234,6 +235,13 @@ def main() -> None:
         assert r.returncode == 0, r.stdout + r.stderr
         assert pd.read_csv(exp / "preprocessed" / "bouts.csv")["file"].nunique() == 3
         print("ok  flat raw folder (no data/ and video/) works too")
+
+    from zvp.pipeline import network_mount
+    mounts = ("/dev/nvme0n1p2 / ext4 rw 0 0\n"
+              "//nas/datastore_baier_group$ /home/u/shares/datastore_baier_group\\044 cifs rw 0 0\n")
+    assert network_mount(Path("/home/u/shares/datastore_baier_group$/models/x"), mounts) == "cifs"
+    assert network_mount(Path("/home/u/sleap_models/x"), mounts) is None
+    print("ok  model folders on the NAS share are recognised")
 
     print("\nall tests passed")
 

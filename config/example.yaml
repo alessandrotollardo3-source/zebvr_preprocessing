@@ -9,9 +9,12 @@ sleap:
   python: auto      # auto = `uv tool dir`/sleap/bin/python (needs sleap_io, for the conversion)
   nn: auto          # auto = sleap-nn from the same uv tool
   command: track    # sleap-nn subcommand; `predict` is the new name from 0.3.0 on
-  models:           # top-down model: centroid folder first, then centered instance
-    - "/home/alessandro.tollardo@neuro.mpg.de/shares/datastore_baier_group$/_Projects/Alessandro_T/Prey_capture/_prova/models/CENTROID_MODEL"
-    - "/home/alessandro.tollardo@neuro.mpg.de/shares/datastore_baier_group$/_Projects/Alessandro_T/Prey_capture/_prova/models/CENTERED_MODEL"
+  # Top-down model: centroid folder first, then centered instance.
+  # On the local disk, not the NAS: NAS access expires some hours after logging out.
+  # Copy a new model from the SLEAP project's models/ folder to ~/sleap_models first.
+  models:
+    - ~/sleap_models/CENTROID_MODEL
+    - ~/sleap_models/CENTERED_MODEL
   device: cuda
   max_instances: 1
   extra_args: []    # any other sleap-nn option, e.g. ["--batch_size", "16"]

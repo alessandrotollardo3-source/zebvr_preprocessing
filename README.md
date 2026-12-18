@@ -31,9 +31,21 @@ cd zebvr_preprocessing
 cp config/example.yaml config/local.yaml
 ```
 
+Copy the SLEAP models you want to use to the local disk:
+
+```bash
+mkdir -p ~/sleap_models
+cp -r '<SLEAP project>/models/<date>_centroid_ft' '<SLEAP project>/models/<date>_centered_ft' ~/sleap_models/
+```
+
+They must not stay on the NAS: the NAS is reachable only while your login's Kerberos ticket is
+valid, which expires some hours after you log out, so a run that starts fine would stop at the pose
+step with `Required key not available`. The `check` step refuses models and experiment folders on a
+network share for this reason.
+
 Edit `config/local.yaml`:
 
-- `sleap.models`: the two model folders (centroid, then centered instance) you want to use;
+- `sleap.models`: the two model folders in `~/sleap_models` (centroid, then centered instance);
 - `behaviorscreen.dir` and `behaviorscreen.commit`, if they differ from the defaults
   (`~/projects/BehaviorScreen`, branch `alessandro-zebvr-format`, commit `c5ff5b6`).
 
