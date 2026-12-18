@@ -38,7 +38,7 @@ mkdir -p ~/sleap_models
 cp -r '<SLEAP project>/models/<date>_centroid_ft' '<SLEAP project>/models/<date>_centered_ft' ~/sleap_models/
 ```
 
-They must not stay on the NAS: the NAS is reachable only while your login's Kerberos ticket is
+They must not stay on a NAS as it is reachable only while your login's Kerberos ticket is
 valid, which expires some hours after you log out, so a run that starts fine would stop at the pose
 step with `Required key not available`. The `check` step refuses models and experiment folders on a
 network share for this reason.
